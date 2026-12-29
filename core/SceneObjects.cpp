@@ -36,7 +36,7 @@ struct Mesh {
         glDrawArrays(type,first,number<0?count:number);
     }
 };
-Mesh box,ball,panel,bars,paper,bolts;
+Mesh box,ball,panel,nameplate,bars,paper,bolts;
 std::vector<Vertex> chart;
 int peak=0;
 GLuint textures[5];
@@ -74,6 +74,14 @@ void makeMeshes(){
         if(v.size()==6) panel.upload(v);
     }
     box.upload(v);
+    // Keep the central text strip on a flat, unlit plane. The five
+    // supplied textures remain unchanged; this UV crop is for meteors only.
+    std::vector<Vertex> strip(v.begin(),v.begin()+6);
+    for(auto& vertex:strip){
+        vertex.p.z=0;
+        vertex.uv.y=.31f+.38f*vertex.uv.y;
+    }
+    nameplate.upload(strip);
     v.clear();
     // Clockwise triangles compensate for meteor.geom's reversed cross product.
     auto point=[](int x,int y){
@@ -86,6 +94,8 @@ void makeMeshes(){
         if(y>0) v.insert(v.end(),{a,c,b});
         if(y<15) v.insert(v.end(),{b,c,d});
     }
+    // Only sample rock above the lettering on the curved mesh.
+    for(auto& vertex:v) vertex.uv.y=.70f+.29f*vertex.uv.y;
     ball.upload(v);
     v.clear();
     std::mt19937 rng(2026);
@@ -209,15 +219,39 @@ void drawScene(float t,int w,int h){
     if(t>=14.5f && t<21) bolts.draw(GL_POINTS);
     bindPass(*meteor);
     meteor->setInt("meteorTexture",0);
+    int label=-1;
+    vec3 center(0);
     for(int i=0;i<4;i++){
-        float dt=t-impacts[i], duration=i==3?.5f:(i==0?.7f:1.15f);
+        float dt=t-impacts[i], duration=i==3?1.22f:(i==0?.78f:1.26f);
         if(dt < -duration || dt>2.6f) continue;
         float u=clamp(1+dt/duration,0.f,1.f);
         vec3 start=hits[i]+vec3(i%2?5:-5,19,-2);
-        vec3 p=mix(start,hits[i],u*u);
-        meteor->setMat4("model",scale(translate(I,p),vec3(i==3?2.75f:1.65f)));
+        // Fast entry from above, then a slower readable approach.
+        float travel=i==3 ? u*u : (u<.28f ? .53f*(u/.28f) : .53f+.47f*(u-.28f)/.72f);
+        vec3 p=mix(start,hits[i],travel);
+        if(dt<=0 && u>.13f){ label=i; center=p; }
+        meteor->setMat4("model",scale(translate(I,p),vec3(i==3?2.75f:1.95f)));
         meteor->setFloat("explodeTime",max(dt,0.f));
         glBindTexture(GL_TEXTURE_2D,textures[i]);
         ball.draw();
+    }
+    // Draw last in normalized device coordinates so the name stays upright
+    // and its size does not shrink with camera distance. Clamp to safe margins.
+    if(label>=0){
+        vec4 clip=projection*view*vec4(center,1);
+        if(clip.w<=0) return;
+        float aspect=float(w)/h;
+        float sx=min(label==3?.53f:.42f,1.45f/aspect);
+        float sy=sx*.38f*aspect;
+        vec2 limit=vec2(.94f)-vec2(sx,sy)*.5f;
+        vec2 loc=clamp(vec2(clip)/clip.w,-limit,limit);
+        actor->use();
+        actor->setMat4("view",I);
+        actor->setMat4("projection",I);
+        actor->setInt("texSampler",0);
+        glBindTexture(GL_TEXTURE_2D,textures[label]);
+        glDisable(GL_DEPTH_TEST);
+        part(nameplate,I,vec3(loc,0),vec3(sx,sy,1),gold,2);
+        glEnable(GL_DEPTH_TEST);
     }
 }
