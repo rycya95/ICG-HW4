@@ -38,7 +38,7 @@ struct Mesh {
         glDrawArrays(type,first,number<0?count:number);
     }
 };
-Mesh box,ball,panel,nameplate,bars,paper,bolts;
+Mesh tier,box,ball,panel,nameplate,bars,paper,bolts;
 std::vector<Vertex> chart;
 int peak=0;
 std::vector<float> prices;
@@ -77,6 +77,13 @@ void makeMeshes(){
         if(v.size()==6) panel.upload(v);
     }
     box.upload(v);
+    auto tapered=v;
+    for(auto& vert:tapered){
+        float flare=1.f+.39f*vert.p.y;
+        vert.p.x*=flare;
+        vert.p.z*=flare;
+    }
+    tier.upload(tapered);
     // Keep the central text strip on a flat, unlit plane. The five
     // supplied textures remain unchanged; this UV crop is for meteors only.
     std::vector<Vertex> strip(v.begin(),v.begin()+6);
@@ -134,6 +141,70 @@ void part(const Mesh& m,mat4 base,vec3 pos,vec3 size,vec3 tint,int mode=0){
     actor->setInt("mode",mode);
     m.draw();
 }
+// A distant two-layer skyline. Building parameters are fixed so replay,
+// pausing and seeking never change the layout or the blackout order.
+void skyline(float t){
+    vec3 eye=inverse(view)[3];
+    actor->setVec3("eye",eye);
+    part(box,I,eye,vec3(116),vec3(0),5);
+    part(box,I,{0,-.78f,-6},{86,1,65},{.019,.045,.057},3);
+    for(int layer=0;layer<2;layer++){
+        for(int j=-13;j<=13;j++){
+            float id=float(j+15+layer*31);
+            float x=j*3.15f+1.1f*layer;
+            if(!layer && abs(x+12)<2.8f) continue;
+            float z=-16.f-layer*10.f+1.6f*sin(4.7f*id);
+            float ht=3.8f+layer*3.f+3.8f*(1+sin(13.9f*id));
+            if(abs(x)<9) ht*=.58f;
+            float width=2.4f+.58f*cos(id*4.3f);
+            float damage=smoothstep(20.f+.07f*abs(x),23.5f+.07f*abs(x),t);
+            float lean=damage*.31f*sin(id*3.73f);
+            if(j%5==0) {ht*=1-.68f*damage;lean*=2.4f;}
+            mat4 base=rotate(translate(I,{x,-.3f,z}),lean,vec3(0,0,1));
+            // Pass window counts and a unique building seed through tint.
+            part(box,base,{0,ht*.5f,0},{width,ht,2.7f},
+                 {floor(width*2.9f),floor(ht*2.1f),id},6);
+            if(j%3==0){
+                part(box,base,{0,ht+.3f,0},{width*.65f,.6f,1.8f},{.048,.08,.12});
+                part(box,base,{0,ht+.93f,0},{.06f,.7f,.06f},{.13,.17,.28});
+            }
+        }
+    }
+    // Eight flared modules, illuminated ledges and a tiered spire.
+    mat4 tower=scale(translate(I,{-12.f,-.3f,-18.f}),vec3(.98f,1.0f,.98f));
+    vec3 neon=mix(vec3(.26,.94,.96),vec3(.04,.24,.19),smoothstep(14.f,20.f,t));
+    part(box,tower,{0,2,0},{3.2,4,3.2},{10,12,92},6);
+    for(int k=0;k<8;k++){
+        float y=4+1.35f*k;
+        part(tier,tower,{0,y+.64f,0},{2.35f,1.3f,2.35f},{9,4,93.f+k},6);
+        part(box,tower,{0,y+1.30f,0},{2.84f,.09f,2.84f},neon,3);
+    }
+    part(box,tower,{0,15.4f,0},{1.5f,1.2f,1.5f},{6,4,101},6);
+    for(int k=0;k<3;k++){
+        float r=1.15f-.35f*k;
+        part(box,tower,{0,16.25f+.48f*k,0},{r,.48f,r},neon*.8f,3);
+    }
+    part(box,tower,{0,18.3f,0},{.11f,1.9f,.11f},neon,3);
+    part(ball,tower,{0,19.3f,0},vec3(.112f),vec3(1,.21,.08)*(.7f+.3f*sin(t*5)),3);
+}
+
+// Low, drifting embers over the ruins. Absolute time drives both the
+// settling motion and rotation. The original confetti becomes distant ash.
+void embers(float t){
+    if(t<=20) return;
+    float age=t-20;
+    for(int i=0;i<135;i++){
+        float seed=i*2.39996f;
+        float y=mod(i*.683f-age*(.33f+.15f*cos(seed)),7.f);
+        vec3 pos(11*sin(seed)+.6f*sin(age+seed),y,7*cos(5.3f*seed)+.45f*age);
+        float size=.04f*smoothstep(0.f,.85f,age)*smoothstep(0.f,.6f,min(y,7-y));
+        if(size<.001f) continue;
+        vec3 col=(i%5==0?vec3(1,.42,.13):vec3(.56,.76,.67));
+        mat4 base=rotate(translate(I,pos),seed+age*1.6f,normalize(vec3(1,2,1)));
+        part(box,base,vec3(0),vec3(size*1.8f,size*.52f,size),col,3);
+    }
+}
+
 void crowd(float t){
     for(int i=0;i<32;i++){
         float phase=i*2.4f;
@@ -285,9 +356,11 @@ void drawScene(float t,int w,int h){
     for(int i=0;i<4;i++){
         actor->setVec3("wave["+std::to_string(i)+"]",vec3(hits[i].x,hits[i].z,t-impacts[i]));
     }
+    skyline(t);
     part(box,I,{0,-.12,0},{30,.24,20},gold,4);
     for(float x:{-14.f,14.f})part(box,I,{x,.04,0},{.08,.08,20},mix(gold,vec3(.1,.5,.32),doom),3);
     crowd(t);
+    embers(t);
     float peakX=chart[peak].p.x;
     if(t>=9.7f && t<14.5f){
         glBindTexture(GL_TEXTURE_2D,textures[4]);
