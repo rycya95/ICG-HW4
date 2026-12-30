@@ -123,18 +123,22 @@ void makeMeshes(){
     std::vector<float> data;
     for(float p;file>>p;) data.push_back(p);
     if(data.size()<3) throw std::runtime_error("Missing chart data. Run from the project folder.");
-    prices=data;
-    for(float& p:data) p=min(p,48500.f);
+    // Locate the real peak before styling the graph. Preserve the input file.
     peak=int(std::max_element(data.begin(),data.end())-data.begin());
     if(peak==0 || peak==int(data.size()-1)) throw std::runtime_error("Expected an interior peak");
-    float peakVal=data[peak];
-    int tail=int(data.size())-1-peak;
-    for(int i=peak+1;i<int(data.size());i++){
-        float u=float(i-peak)/float(max(tail,1));
-        float smoothU=u*u*(3.f-2.f*u);
-        float target=mix(peakVal,peakVal*0.72f,smoothU);
-        data[i]=mix(data[i],target,0.85f);
+    // Storyboard only: bridge short rebounds between consecutive record lows.
+    // Both the bars and the ticker use these same display samples.
+    const int last=int(data.size())-1;
+    for(int i=peak;i<last;){
+        int j=i+1;
+        while(j<last && data[j]>=data[i]) ++j;
+        float low=min(data[i],data[j]);
+        for(int k=i+1;k<j;k++)
+            data[k]=mix(data[i],low,float(k-i)/float(j-i));
+        data[j]=low;
+        i=j;
     }
+    prices=data;
     for(int i=0;i<int(data.size());i++)
         chart.push_back({{-12+24.f*i/(data.size()-1),11.0f*(data[i]-28963)/21037,-6}});
     bars.upload(chart);
@@ -259,17 +263,9 @@ void drawIndex(float cursor,int w,int h){
         {0,0,0,0,0,6,6},{0,0,0,0,6,6,4},{0,0,0,31,0,0,0}
     };
     const std::string keys="0123456789TAIEX.,";
-    float secTick=std::floor(clockSec);
-    float rate=bars.count/30.f;
-    float displayCursor=clamp(secTick*rate,0.f,float(bars.count-1));
-    int step = int(std::floor(cursor * 72.f / float(bars.count)));
-    static int lastStep = -1;
-    static int shownWhole = 0;
-    if (step != lastStep) {
-        lastStep = step;
-        int idx = clamp(int(std::floor(cursor)), 0, bars.count - 1);
-        shownWhole = clamp(int(std::lround(prices[idx])), 0, 99999);
-    }
+    // Always display the newest visible bar, even on pause, replay or seek.
+    int idx=clamp(int(cursor),0,bars.count-1);
+    int shownWhole=clamp(int(std::lround(prices[idx])),0,99999);
     char value[32];
     std::snprintf(value, sizeof(value), "%05d", shownWhole);
 
@@ -380,6 +376,24 @@ void initScene(){
     glEnable(GL_DEPTH_TEST);
 }
 
+// Hold the unmodified high throughout the red-to-green transition.
+// Four descending bars land on the four impacts. Keep the 24.5 s ending.
+static float marketCursor(float t,int top,int count){
+    const int last=count-1;
+    const int steps=min(4,last-top-1);
+    if(t<14.f) return top*(t/14.f);
+    if(t<=14.5f) return float(top);
+    float prev=14.5f;
+    for(int i=0;i<4;i++){
+        if(t<impacts[i])
+            return top+steps*(i+(t-prev)/(impacts[i]-prev))/4.f;
+        prev=impacts[i];
+    }
+    if(t>=24.5f) return float(last);
+    float u=(t-impacts[3])/(24.5f-impacts[3]);
+    return min(float(last)-.0001f,mix(float(top+steps),float(last),u*u*(3.f-2.f*u)));
+}
+
 void drawScene(float t,int w,int h){
     clockSec=t;
     doom=smoothstep(14.f,14.2f,t);
@@ -411,20 +425,7 @@ void drawScene(float t,int w,int h){
         part(box,I,{peakX,12,-6.4},{8.f*fade,.07f,.08f},gold*fade,3);
         glDisable(GL_BLEND);
     }
-    // Reveal a prefix, keeping A's time uniform in real seconds.
-    // Reserve the final five of nine post-peak intervals for the last hit.
-    // Both the ticker and geometry use the same cursor, even when seeking.
-    const float hit=impacts[3];
-    const float last=float(bars.count-1);
-    const float atHit=mix(float(peak),last,4.f/9.f);
-    float cursor;
-    if(t<14.5f) cursor=peak*min(t/12.5f,1.f);
-    else if(t<hit) cursor=mix(float(peak),atHit,smoothstep(14.5f,hit,t));
-    else {
-        float u=clamp((t-hit)/4.5f,0.f,1.f);
-        float ease=u*u*(3.f-2.f*u);
-        cursor=mix(atHit,last,ease);
-    }
+    float cursor=marketCursor(t,peak,bars.count);
     int shown=1+int(cursor);
     shown=min(shown,bars.count);
     if(t<23){
@@ -437,7 +438,7 @@ void drawScene(float t,int w,int h){
     bindPass(*stock);
     stock->setFloat("doomFactor", doom);
     stock->setFloat("peakX", peakX);
-    stock->setFloat("postDrop", doom);
+    stock->setFloat("postDrop", 0.f); // Already shaped in the shared price series.
     bars.draw(GL_POINTS, shown);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     bindPass(*confetti);
