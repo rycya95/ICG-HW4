@@ -68,7 +68,14 @@ void main(){
     float light=.45+.65*max(dot(normalize(N),normalize(vec3(.5,1,.7))),0.);
     vec3 c=tint*light;
     if(mode==1) c=mix(tint,vec3(.48,.53,.51),d)*light;
-    if(mode==2) c=texture(texSampler,tex).rgb;
+    if(mode==2){
+        vec4 texel=texture(texSampler,tex);
+        float alpha=texel.a*clamp(tint.r,0.0,1.0);
+        if(alpha<0.01) discard;
+        color=vec4(texel.rgb,alpha);
+        return;
+    }
+
     if(mode==3) c=tint;
     if(mode==4){
         vec2 q=world.xz*.5;

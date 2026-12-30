@@ -43,6 +43,9 @@ std::vector<Vertex> chart;
 int peak=0;
 std::vector<float> prices;
 GLuint textures[5];
+GLuint taiexLabelTex = 0;
+GLuint introTitleTex = 0;
+GLuint outroTitleTex = 0;
 const vec3 hits[]={{-5,1,0},{4,1,-2},{2,1,2},{0,1,0}};
 const vec3 gold(1,.71,.13),ink(.03,.025,.045);
 Shader *actor,*stock,*confetti,*lightning,*meteor;
@@ -121,11 +124,21 @@ void makeMeshes(){
     for(float p;file>>p;) data.push_back(p);
     if(data.size()<3) throw std::runtime_error("Missing chart data. Run from the project folder.");
     prices=data;
+    for(float& p:data) p=min(p,48500.f);
     peak=int(std::max_element(data.begin(),data.end())-data.begin());
     if(peak==0 || peak==int(data.size()-1)) throw std::runtime_error("Expected an interior peak");
+    float peakVal=data[peak];
+    int tail=int(data.size())-1-peak;
+    for(int i=peak+1;i<int(data.size());i++){
+        float u=float(i-peak)/float(max(tail,1));
+        float smoothU=u*u*(3.f-2.f*u);
+        float target=mix(peakVal,peakVal*0.72f,smoothU);
+        data[i]=mix(data[i],target,0.85f);
+    }
     for(int i=0;i<int(data.size());i++)
-        chart.push_back({{-12+24.f*i/(data.size()-1),12*(data[i]-28963)/21037,-6}});
+        chart.push_back({{-12+24.f*i/(data.size()-1),11.0f*(data[i]-28963)/21037,-6}});
     bars.upload(chart);
+
 }
 void bindPass(Shader& s){
     s.use();
@@ -243,15 +256,24 @@ void drawIndex(float cursor,int w,int h){
         {14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},
         {14,17,17,15,1,1,14},{31,4,4,4,4,4,4},{14,17,17,31,17,17,17},
         {14,4,4,4,4,4,14},{31,16,16,30,16,16,31},{17,17,10,4,10,17,17},
-        {0,0,0,0,0,6,6},{0,0,0,0,6,6,4}
+        {0,0,0,0,0,6,6},{0,0,0,0,6,6,4},{0,0,0,31,0,0,0}
     };
     const std::string keys="0123456789TAIEX.,";
-    int i=clamp(int(cursor),0,bars.count-1);
-    float index=mix(prices[i],prices[min(i+1,bars.count-1)],cursor-i);
+    float secTick=std::floor(clockSec);
+    float rate=bars.count/30.f;
+    float displayCursor=clamp(secTick*rate,0.f,float(bars.count-1));
+    int step = int(std::floor(cursor * 72.f / float(bars.count)));
+    static int lastStep = -1;
+    static int shownWhole = 0;
+    if (step != lastStep) {
+        lastStep = step;
+        int idx = clamp(int(std::floor(cursor)), 0, bars.count - 1);
+        shownWhole = clamp(int(std::lround(prices[idx])), 0, 99999);
+    }
     char value[32];
-    int cents=int(std::lround(index*100.0));
-    std::snprintf(value,sizeof(value),"%02d,%03d.%02d",cents/100000,(cents/100)%1000,cents%100);
-    constexpr int W=142,H=21;
+    std::snprintf(value, sizeof(value), "%05d", shownWhole);
+
+    constexpr int W=196,H=21;
     using Pixel=u8vec4;
     Pixel pixels[H][W];
     Pixel accent=doom<.5f?Pixel(255,97,69,255):Pixel(68,255,160,255);
@@ -261,6 +283,7 @@ void drawIndex(float cursor,int w,int h){
         for(char ch:text){
             auto id=keys.find(ch);
             if(id==std::string::npos) continue;
+            if(ch==',' || ch=='.') { x+=3*size; continue; }
             int offset=ch=='.'||ch==','?1:0;
             for(int r=0;r<7;r++) for(int col=offset;col<5;col++)
                 if(rows[id][r]&(16>>col))
@@ -271,8 +294,12 @@ void drawIndex(float cursor,int w,int h){
             x+=(offset?3:6)*size;
         }
     };
-    print("TAIEX",7,7,1,Pixel(225,234,249,255));
-    print(value,41,3,2,accent);
+   
+    int month=clamp(1+int(cursor*12.f/float(bars.count)),1,12);
+    char dateStr[16];
+    std::snprintf(dateStr,sizeof(dateStr),"2026.%02d",month);
+    print(dateStr,42,7,1,Pixel(225,234,249,255));
+    print(value,92,3,2,accent);
     if(!ticker) glGenTextures(1,&ticker);
     glBindTexture(GL_TEXTURE_2D,ticker);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
@@ -282,6 +309,13 @@ void drawIndex(float cursor,int w,int h){
     float sx=2*W*zoom/w,sy=2*H*zoom/h;
     actor->setInt("texSampler",0);
     part(panel,I,{-0.96f+sx*.5f,.94f-sy*.5f,0},{sx,sy,.1f},gold,2);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindTexture(GL_TEXTURE_2D, taiexLabelTex);
+    float lx = sx * (34.0f / float(W));
+    float ly = sy * 0.58f;
+    part(panel, I, {-0.96f + sx * (21.0f / float(W)), .94f - sy * .5f, 0}, {lx, ly, .1f}, gold, 2);
+    glDisable(GL_BLEND);
 }
 
 // Evaluate the trajectory from absolute time so replay and seeking agree.
@@ -340,6 +374,9 @@ void initScene(){
     int i=0;
     for(auto path:{"2303","2454","2308","2330","50000"})
         textures[i++]=loadTexture((std::string("assets/textures/")+path+".png").c_str());
+    taiexLabelTex = loadTexture("assets/textures/taiex_label.png");
+    introTitleTex = loadTexture("assets/textures/intro_title.png");
+    outroTitleTex = loadTexture("assets/textures/outro_title.png");
     glEnable(GL_DEPTH_TEST);
 }
 
@@ -347,8 +384,10 @@ void drawScene(float t,int w,int h){
     clockSec=t;
     doom=smoothstep(14.f,14.2f,t);
     view=cameraView(t);
+    float peakX=chart[peak].p.x;
     projection=perspective(radians(52.f),float(w)/h,.1f,110.f);
-    glViewport(0,0,w,h);
+
+        glViewport(0,0,w,h);
     vec3 bg=mix(vec3(.055,.063,.16),vec3(.012,.045,.043),doom);
     glClearColor(bg.r,bg.g,bg.b,1);
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -361,12 +400,16 @@ void drawScene(float t,int w,int h){
     for(float x:{-14.f,14.f})part(box,I,{x,.04,0},{.08,.08,20},mix(gold,vec3(.1,.5,.32),doom),3);
     crowd(t);
     embers(t);
-    float peakX=chart[peak].p.x;
+
     if(t>=9.7f && t<14.5f){
+        float fade=smoothstep(9.7f,10.7f,t);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
         glBindTexture(GL_TEXTURE_2D,textures[4]);
         actor->setInt("texSampler",0);
-        part(panel,I,{peakX,13.7,-6.6},{6,3,.1},gold,2);
-        part(box,I,{peakX,12,-6.4},{8,.07,.08},gold,3);
+        part(panel,I,{peakX,13.7,-6.6},{6.f*(0.7f+0.3f*fade),3.f*(0.7f+0.3f*fade),.1f},gold*fade,2);
+        part(box,I,{peakX,12,-6.4},{8.f*fade,.07f,.08f},gold*fade,3);
+        glDisable(GL_BLEND);
     }
     // Reveal a prefix, keeping A's time uniform in real seconds.
     // Reserve the final five of nine post-peak intervals for the last hit.
@@ -375,25 +418,28 @@ void drawScene(float t,int w,int h){
     const float last=float(bars.count-1);
     const float atHit=mix(float(peak),last,4.f/9.f);
     float cursor;
-    if(t<14.5f) cursor=peak*min(t/14,1.f);
+    if(t<14.5f) cursor=peak*min(t/12.5f,1.f);
     else if(t<hit) cursor=mix(float(peak),atHit,smoothstep(14.5f,hit,t));
     else {
-        // Fast initial fall, then ease into the low at the ruins cut.
-        float u=clamp((t-hit)/3.f,0.f,1.f);
-        cursor=mix(atHit,last,u*(1.6f-.6f*u));
+        float u=clamp((t-hit)/4.5f,0.f,1.f);
+        float ease=u*u*(3.f-2.f*u);
+        cursor=mix(atHit,last,ease);
     }
     int shown=1+int(cursor);
     shown=min(shown,bars.count);
     if(t<23){
         actor->setInt("mode",3);
         actor->setVec3("tint",mix(vec3(1,.73,.28),vec3(.23,1,.5),doom));
-        actor->setMat4("model",scale(translate(I,vec3(0,.12,.3)),vec3(1,1-.45f*doom,1)));
+         actor->setMat4("model",translate(I,vec3(0,.12,.3)));
         bars.draw(GL_LINE_STRIP,shown);
     }
+    
     bindPass(*stock);
-    if(t>=23) glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);
-    bars.draw(GL_POINTS,shown);
-    glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+    stock->setFloat("doomFactor", doom);
+    stock->setFloat("peakX", peakX);
+    stock->setFloat("postDrop", doom);
+    bars.draw(GL_POINTS, shown);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     bindPass(*confetti);
     paper.draw(GL_POINTS,int(paper.count*(1.f-.92f*smoothstep(8.f,12.f,t)*(1-doom))));
     bindPass(*lightning);
@@ -436,5 +482,48 @@ void drawScene(float t,int w,int h){
         glDisable(GL_DEPTH_TEST);
         part(nameplate,I,vec3(loc,0),vec3(sx,sy,1),gold,2);
         glEnable(GL_DEPTH_TEST);
+    }
+    if(t < 2.2f && introTitleTex){
+        float fadeIn = smoothstep(0.0f, 0.25f, t);
+        float fadeOut = 1.0f - smoothstep(1.4f, 2.2f, t);
+        float alpha = fadeIn * fadeOut;
+        if(alpha > 0.01f){
+            float zoom = mix(0.85f, 1.35f, smoothstep(0.0f, 1.2f, t));
+            float scaleX = 1.45f * zoom;
+            float scaleY = 0.36f * zoom;
+            actor->use();
+            actor->setMat4("view", I);
+            actor->setMat4("projection", I);
+            actor->setInt("texSampler", 0);
+            glDisable(GL_DEPTH_TEST);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glBindTexture(GL_TEXTURE_2D, introTitleTex);
+            part(nameplate, I, vec3(0.f, 0.28f, 0.f), vec3(scaleX, scaleY, 1.f), vec3(alpha), 2);
+            glDisable(GL_BLEND);
+            glEnable(GL_DEPTH_TEST);
+        }
+    }
+    if(t >= 23.0f && outroTitleTex){
+        float alpha = smoothstep(23.0f, 24.5f, t);
+        if(alpha > 0.01f){
+            float progress = min((t - 23.0f) / 3.0f, 1.0f);
+            float zoom = 0.95f + 0.12f * progress;
+            float scaleX = 1.35f * zoom;
+            float scaleY = 0.3375f * zoom;
+            float posY = 0.0f + 0.08f * progress;
+
+            actor->use();
+            actor->setMat4("view", I);
+            actor->setMat4("projection", I);
+            actor->setInt("texSampler", 0);
+            glDisable(GL_DEPTH_TEST);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glBindTexture(GL_TEXTURE_2D, outroTitleTex);
+            part(nameplate, I, vec3(0.f, posY, 0.f), vec3(scaleX, scaleY, 1.f), vec3(alpha), 2);
+            glDisable(GL_BLEND);
+            glEnable(GL_DEPTH_TEST);
+        }
     }
 }

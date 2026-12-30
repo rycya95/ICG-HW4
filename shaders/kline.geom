@@ -15,6 +15,8 @@ uniform mat4 view;
 uniform mat4 projection;
 uniform float time;
 uniform float doomFactor;
+uniform float peakX;
+uniform float postDrop;
 
 void emitFace(vec3 p0, vec3 p1, vec3 p2, vec3 p3, vec3 normal)
 {
@@ -38,8 +40,12 @@ void main()
     float grow = clamp((time - appearStart) * 1.5, 0.0, 1.0);
     if (grow <= 0.01) return;
 
-    float collapse = mix(1.0, 0.55, doomFactor);
+    float distAfter = max(0.0, gs_in[0].xPos - peakX);
+    float ridgeSlope = mix(1.0, 0.92, smoothstep(0.0, 12.0, distAfter));
+    float collapse = mix(1.0, ridgeSlope, postDrop);
     float h = max(gs_in[0].height * grow * collapse, 0.05);
+
+
 
     vec3 b0 = vec3(base.x - halfW, 0.0, base.z + halfW);
     vec3 b1 = vec3(base.x + halfW, 0.0, base.z + halfW);
